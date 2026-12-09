@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>勝沼 生育ダッシュボード</title>
+<meta name="claude:search" content="気象庁アメダス勝沼の日別データ（CSV）を読み込み、有効積算温度と積算日照時間を年ごとに重ねて比較するぶどう栽培向けの生育ダッシュボード。折れ線グラフと年別の比較表があり、基準日や基準温度を変えられる。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f7f6f2;--card:#fff;--tx:#1f2a24;--mu:#66726b;--bd:#dcdad2;--ac:#2a7a5b;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#16191a;--card:#202526;--tx:#e8ece9;--mu:#93a09a;--bd:#363d3e;--ac:#5cc49a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#16191a;--card:#202526;--tx:#e8ece9;--mu:#93a09a;--bd:#363d3e;--ac:#5cc49a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.6 "Hiragino Sans","Yu Gothic",Meiryo,sans-serif}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:8px 0 4px}
+.sub{color:var(--mu);font-size:13px;margin:0 0 16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:3px}
+input,textarea,button{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:6px 8px}
+textarea{width:100%;height:70px;font-size:12px}
+button{cursor:pointer}
+button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.big{font-size:26px;font-weight:700}
+.mu{color:var(--mu);font-size:12px}
+.sc{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--bd)}
+th:first-child,td:first-child{text-align:left}
+details{font-size:13px;color:var(--mu)}
+.warn{color:#b8892b;font-size:12px}
+svg{width:100%;height:auto;display:block}
+</style>
+</head>
+<body>
+<main>
+<h1>勝沼 生育ダッシュボード</h1>
+<p class="sub">アメダス勝沼の日別データから、有効積算温度と積算日照を年ごとに比べます。</p>
+
+<div class="card">
+<details open>
+<summary>データの入れ方</summary>
+<p>気象庁「過去の気象データ・ダウンロード」で、山梨県の勝沼を選び、項目に「平均気温」と「日照時間」、期間を日別値にしてCSVを保存します。年ごとに複数ファイルを読み込めば、重ねて比較できます。</p>
+</details>
+<div class="row" style="margin-top:8px">
+<label>CSVファイル（複数可）<input type="file" id="file" accept=".csv,.txt" multiple></label>
+<button id="clear">データを消す</button>
+</div>
+<p class="mu">または貼り付け：</p>
+<textarea id="paste" placeholder="年月日,平均気温,日照時間 の形式でも読み込めます"></textarea>
+<button id="addPaste" style="margin-top:6px">貼り付けを読み込む</button>
+<div id="msg" class="mu" style="margin-top:6px"></div>
+</div>
+
+<div class="card row">
+<label>起算日<input type="text" id="start" value="04-01" size="6"></label>
+<label>基準温度（℃）<input type="number" id="base" value="10" step="0.5" style="width:80px"></label>
+<label>比較する日<input type="date" id="ref"></label>
+</div>
+
+<div id="out"></div>
+</main>
+
+<script>
+const $=s=>document.querySelector(s);
+const pad=n=>String(n).padStart(2,'0');
+const COL=['#2a7a5b','#c2562d','#3b6ab5','#9b59a6','#b8892b','#607080'];
+let data={}, metric='g';
+
+function load(){try{const r=localStorage.getItem('katsunuma');if(r)data=JSON.parse(r)||{}}catch(e){}}
+function save(){try{localStorage.setItem('katsunuma',JSON.stringify(data))}catch(e){}}
+
+function parse(text){
+  const rows=text.split(/\r?\n/).map(l=>l.split(','));
+  const h=rows.findIndex(r=>r[0]&&r[0].includes('年月日'));
+  let ti=1,si=2;
+  if(h>=0){ si=-1; rows[h].forEach((c,i)=>{ if(c.includes('平均気温'))ti=i; if(c.includes('日照時間'))si=i; }); }
+  let n=0;
+  for(const r of rows){
+    const m=/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/.exec((r[0]||'').trim());
+    if(!m)continue;
+    const t=parseFloat(r[ti]), s=si>=0?parseFloat(r[si]):NaN;
+    data[m[1]+'-'+pad(m[2])+'-'+pad(m[3])]=[isNaN(t)?null:t, isNaN(s)?null:s];
+    n++;
+  }
+  return n;
+}
+async function readFile(f){
+  const buf=await f.arrayBuffer();
+  let t=new TextDecoder('shift-jis').decode(buf);
+  if(!t.includes('年月日')){const u=new TextDecoder('utf-8').decode(buf); if(u.includes('年月日')||/\d{4}[\/-]\d/.test(u))t=u;}
+  return parse(t);
+}
+
+function startMD(){const m=/^(\d{1,2})-(\d{1,2})$/.exec($('#start').value.trim());return m?[+m[1],+m[2]]:[4,1];}
+const keyOf=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+
+function series(y,sm,sd,base){
+  const first=new Date(y,sm-1,sd);
+  let last=null;
+  for(const k in data){ if(k.startsWith(y+'-')){const p=k.split('-');const d=new Date(+p[0],+p[1]-1,+p[2]); if(d>=first&&(!last||d>last))last=d;} }
+  if(!last)return null;
+  const out=[];let g=0,s=0,miss=0;
+  for(let d=new Date(first);d<=last;d.setDate(d.getDate()+1)){
+    const v=data[keyOf(d)];
+    if(!v||v[0]==null){miss++;} else {g+=Math.max(0,v[0]-base);}
+    if(v&&v[1]!=null)s+=v[1];
+    out.push({g:g,s:s});
+  }
+  return {y:y,pts:out,miss:miss,last:last};
+}
+
+function render(){
+  const out=$('#out');
+  const [sm,sd]=startMD(), base=parseFloat($('#base').value)||0;
+  const years=[...new Set(Object.keys(data).map(k=>+k.slice(0,4)))].sort();
+  const ser=years.map(y=>series(y,sm,sd,base)).filter(Boolean);
+  if(!ser.length){out.innerHTML='<div class="card mu">まだデータがありません。上でCSVを読み込んでください。</div>';return;}
+  const latest=ser[ser.length-1];
+  if(!$('#ref').value){$('#ref').value=keyOf(latest.last);}
+  const rp=$('#ref').value.split('-');
+  const ry=latest.y;
+  const ri=Math.round((new Date(ry,+rp[1]-1,+rp[2])-new Date(ry,sm-1,sd))/864e5);
+  const mk=metric==='g'?'g':'s', unit=metric==='g'?'℃・日':'時間';
+  const at=(s)=>ri>=0&&ri<s.pts.length?s.pts[ri][mk]:null;
+  const cur=at(latest);
+  const others=ser.filter(s=>s!==latest).map(at).filter(v=>v!=null);
+  const avg=others.length?others.reduce((a,b)=>a+b,0)/others.length:null;
+  const f=v=>v==null?'—':v.toFixed(0);
+  const dd=cur!=null&&avg!=null?cur-avg:null;
+
+  // chart
+  const W=700,H=300,L=48,R=12,T=12,B=30;
+  const xmax=Math.max(30,...ser.map(s=>s.pts.length));
+  const ymax=Math.max(10,...ser.map(s=>s.pts.length?s.pts[s.pts.length-1][mk]:0))*1.05;
+  const X=i=>L+(W-L-R)*i/(xmax-1), Y=v=>T+(H-T-B)*(1-v/ymax);
+  let svg='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="積算グラフ">';
+  for(let k=0;k<=4;k++){const v=ymax*k/4;svg+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(v)+'" y2="'+Y(v)+'" stroke="var(--bd)"/><text x="'+(L-6)+'" y="'+(Y(v)+4)+'" text-anchor="end" font-size="11" fill="var(--mu)">'+v.toFixed(0)+'</text>';}
+  const base0=new Date(2001,sm-1,sd);
+  for(let m=0;m<8;m++){const d=new Date(2001,sm-1+m,1);const i=Math.round((d-base0)/864e5);if(i>=0&&i<xmax)svg+='<text x="'+X(i)+'" y="'+(H-10)+'" font-size="11" fill="var(--mu)" text-anchor="middle">'+(d.getMonth()+1)+'月</text>';}
+  if(ri>=0&&ri<xmax)svg+='<line x1="'+X(ri)+'" x2="'+X(ri)+'" y1="'+T+'" y2="'+(H-B)+'" stroke="var(--mu)" stroke-dasharray="4 4"/>';
+  ser.forEach((s,j)=>{
+    const c=COL[j%COL.length], lw=s===latest?3:1.8;
+    const pts=s.pts.map((p,i)=>X(i).toFixed(1)+','+Y(p[mk]).toFixed(1)).join(' ');
+    svg+='<polyline points="'+pts+'" fill="none" stroke="'+c+'" stroke-width="'+lw+'"/>';
+  });
+  svg+='</svg>';
+  const legend=ser.map((s,j)=>'<span style="margin-right:12px"><span style="display:inline-block;width:12px;height:3px;background:'+COL[j%COL.length]+';vertical-align:middle"></span> '+s.y+'年</span>').join('');
+
+  const rows=ser.slice().reverse().map(s=>{
+    const v=at(s);
+    return '<tr><td>'+s.y+'年</td><td>'+f(v)+'</td><td>'+f(s.pts[s.pts.length-1][mk])+'</td><td>'+keyOf(s.last).slice(5)+'</td><td>'+(s.miss?'<span class="warn">欠測'+s.miss+'日</span>':'')+'</td></tr>';
+  }).join('');
+
+  out.innerHTML=
+   '<div class="card"><div class="row"><button id="mg" class="'+(metric==='g'?'on':'')+'">積算温度</button><button id="ms" class="'+(metric==='s'?'on':'')+'">積算日照</button></div></div>'+
+   '<div class="cards" style="margin-bottom:14px">'+
+   '<div class="card"><div class="mu">'+latest.y+'年 '+$('#ref').value.slice(5).replace('-','/')+' 時点</div><div class="big">'+f(cur)+'</div><div class="mu">'+unit+'</div></div>'+
+   '<div class="card"><div class="mu">他の年の平均</div><div class="big">'+f(avg)+'</div><div class="mu">'+unit+'（'+others.length+'年分）</div></div>'+
+   '<div class="card"><div class="mu">平均との差</div><div class="big">'+(dd==null?'—':(dd>=0?'+':'')+dd.toFixed(0))+'</div><div class="mu">'+(dd==null?'':(dd>=0?'平年より進んでいます':'平年より遅れています'))+'</div></div></div>'+
+   '<div class="card"><div class="sc">'+svg+'</div><div class="mu" style="margin-top:6px">'+legend+'</div></div>'+
+   '<div class="card sc"><table><tr><th>年</th><th>比較日時点</th><th>最新まで</th><th>最終データ日</th><th></th></tr>'+rows+'</table></div>';
+  $('#mg').onclick=()=>{metric='g';render();};
+  $('#ms').onclick=()=>{metric='s';render();};
+}
+
+async function addFiles(fs){
+  let n=0;for(const f of fs)n+=await readFile(f);
+  $('#msg').textContent=n?n+'日分を読み込みました。':'日付の行が見つかりませんでした。形式を確認してください。';
+  save();$('#ref').value='';render();
+}
+$('#file').onchange=e=>addFiles(e.target.files);
+$('#addPaste').onclick=()=>{const n=parse($('#paste').value);$('#msg').textContent=n?n+'日分を読み込みました。':'日付の行が見つかりませんでした。';save();$('#ref').value='';render();};
+$('#clear').onclick=()=>{data={};save();$('#ref').value='';$('#msg').textContent='データを消しました。';render();};
+['#start','#base','#ref'].forEach(s=>$(s).addEventListener('change',render));
+load();render();
+fetch('data.json',{cache:'no-store'}).then(r=>r.json()).then(j=>{
+  let n=0;for(const k in j){if(!data[k]){data[k]=j[k];n++;}}
+  if(n){save();$('#ref').value='';render();}
+}).catch(()=>{});
+</script>
+</body>
+</html>
